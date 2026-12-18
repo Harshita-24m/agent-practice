@@ -14,19 +14,13 @@ server-built snippets, category facets, and term highlighting in the UI.
 | Build | `bun run build` | Vite → `dist/`, target esnext, unminified |
 | Start (prod) | `bun run start` | Serves `dist/` and `/api` from one process |
 | Typecheck | `bun x tsc --noEmit` | The only static check that exists |
-| Test | `bun test` | Bun's built-in runner. **Currently runs 0 tests** |
+| Test | `bun test` | 29 unit tests in `src/lib/search.test.ts` |
 | Seed data | `DATABASE_URL=file:./prisma/dev.db bun run scripts/seed.ts` | Idempotent by title |
 | Regenerate | `bun run generate` | Runs automatically when the schema changes |
 | DB push / studio | `bun run db:push` / `bun run db:studio` | |
 
 **There is no linter or formatter configured.** Do not add ESLint, Prettier, or
 Biome without agreeing on one first — `bun x tsc --noEmit` is the gate.
-
-**Inside the Shogo runtime, do not start dev servers.** The runtime already owns
-the preview (`vite build --watch`) and the API process, and it sets `PORT` and
-`DATABASE_URL` itself. To force a rebuild:
-`curl -s -X POST http://localhost:$RUNTIME_PORT/preview/rebuild`.
-Build errors go to `.shogo/logs/build.log`.
 
 ## Layout
 
@@ -38,6 +32,8 @@ Build errors go to `.shogo/logs/build.log`.
 | `src/components/ui/` | Vendored shadcn primitives. Treat as third-party: don't hand-edit |
 | `src/lib/cn.ts` | `cn()` — clsx + tailwind-merge. Vendored, no license header |
 | `src/lib/db.ts` | Prisma singleton (`prisma`). **Server-side only** |
+| `src/lib/search.ts` | Pure ranking + snippet helpers. No Prisma, no Hono — unit tested |
+| `src/lib/search.test.ts` | 29 unit tests for those helpers (`bun test`) |
 | `src/generated/` | Generated: Prisma client, CRUD routes, hooks, types, API client |
 | `custom-routes.ts` | Hand-written API routes, mounted at `/api/*`. Never regenerated |
 | `server.tsx` | Generated Hono server. Do not edit |
@@ -98,13 +94,20 @@ non-CRUD endpoints go in `custom-routes.ts`.
 
 ## Tests
 
-No tests exist yet — `bun test` reports `No tests found!`. When adding them:
+`bun test` runs 29 unit tests in `src/lib/search.test.ts`, covering `tokenize`,
+`countOccurrences`, `scoreDocument` and `makeSnippet` from `src/lib/search.ts`.
+They pin the ranking arithmetic — the weights, the body-hit cap, the phrase bonus
+and the recency decay — so a change to any of those fails loudly instead of
+silently reordering results.
+
+When adding tests:
 
 - `bun test`, files co-located with the code as `<module>.test.ts`.
-- Prefer pure functions: the scoring helpers in `custom-routes.ts`
-  (`scoreDocument`, `makeSnippet`, `tokenize`, `countOccurrences`) are the right
-  first targets — they are currently module-private and need exporting to be
-  testable.
+- Prefer pure functions. `src/lib/search.ts` holds no Prisma and no Hono for
+  exactly this reason — keep testable logic there, not in `custom-routes.ts`,
+  which constructs the Prisma client on import.
+- Inject the clock rather than relying on `Date.now()`; `scoreDocument` takes an
+  optional `now` parameter for this.
 - Tests must clean up their own data and never leave rows behind.
 - Never call a paid or rate-limited provider from a test — mock it.
 - `scripts/` is outside `tsconfig.json`'s `include`, so `tsc --noEmit` does not
