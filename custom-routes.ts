@@ -9,95 +9,9 @@
 
 import { Hono } from 'hono'
 import { prisma } from './src/lib/db'
+import { scoreDocument, toResult, tokenize } from './src/lib/search'
 
 const app = new Hono()
-
-const TITLE_WEIGHT = 10
-const TAG_WEIGHT = 6
-const BODY_WEIGHT = 2
-const BODY_OCCURRENCE_CAP = 5
-const PHRASE_BONUS = 20
-const RECENCY_MAX = 3
-const SNIPPET_RADIUS = 70
-const SNIPPET_LENGTH = 240
-const MAX_TERMS = 8
-
-function tokenize(q: string): string[] {
-  const seen = new Set<string>()
-  for (const raw of q.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (raw.length > 0) seen.add(raw)
-    if (seen.size >= MAX_TERMS) break
-  }
-  return [...seen]
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0
-  let count = 0
-  let idx = haystack.indexOf(needle)
-  while (idx !== -1) {
-    count++
-    idx = haystack.indexOf(needle, idx + needle.length)
-  }
-  return count
-}
-
-type DocRow = {
-  id: string
-  title: string
-  body: string
-  category: string
-  tags: string
-  updatedAt: Date
-}
-
-function scoreDocument(doc: DocRow, terms: string[], phrase: string): number {
-  const title = doc.title.toLowerCase()
-  const tags = doc.tags.toLowerCase()
-  const body = doc.body.toLowerCase()
-  let score = 0
-
-  for (const term of terms) {
-    const titleHits = countOccurrences(title, term)
-    if (titleHits > 0) score += TITLE_WEIGHT + 4 * Math.min(titleHits - 1, 2)
-    if (tags.includes(term)) score += TAG_WEIGHT
-    score += BODY_WEIGHT * Math.min(countOccurrences(body, term), BODY_OCCURRENCE_CAP)
-  }
-
-  if (phrase.length > 1 && title.includes(phrase)) score += PHRASE_BONUS
-
-  const ageDays = (Date.now() - doc.updatedAt.getTime()) / 86_400_000
-  score += Math.max(0, RECENCY_MAX - ageDays * (RECENCY_MAX / 90))
-
-  return score
-}
-
-function makeSnippet(body: string, terms: string[]): string {
-  const lower = body.toLowerCase()
-  let idx = -1
-  for (const term of terms) {
-    const i = lower.indexOf(term)
-    if (i !== -1 && (idx === -1 || i < idx)) idx = i
-  }
-  const start = idx === -1 ? 0 : Math.max(0, idx - SNIPPET_RADIUS)
-  const end = Math.min(body.length, start + SNIPPET_LENGTH)
-  const slice = body.slice(start, end).trim()
-  const prefix = start > 0 ? '…' : ''
-  const suffix = end < body.length ? '…' : ''
-  return `${prefix}${slice}${suffix}`
-}
-
-function toResult(doc: DocRow, terms: string[], phrase: string) {
-  return {
-    id: doc.id,
-    title: doc.title,
-    category: doc.category,
-    tags: doc.tags ? doc.tags.split(' ').filter(Boolean) : [],
-    snippet: makeSnippet(doc.body, terms),
-    score: Math.round(scoreDocument(doc, terms, phrase) * 10) / 10,
-    updatedAt: doc.updatedAt.toISOString(),
-  }
-}
 
 app.get('/search', async (c) => {
   const started = Date.now()
